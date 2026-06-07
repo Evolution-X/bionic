@@ -243,16 +243,7 @@ int SystemProperties::Read(const prop_info* pi, char* name, char* value) {
     if (is_appcompat_override(name_to_report)) {
       name_to_report += strlen(APPCOMPAT_PREFIX);
     }
-    // we use & log name_to_report so that the error logs the real sysprop name and not the
-    // appcompat one
-    size_t namelen = strlcpy(name, name_to_report, PROP_NAME_MAX);
-    if (namelen >= PROP_NAME_MAX) {
-      async_safe_format_log(ANDROID_LOG_ERROR, "libc",
-                            "The property name length for \"%s\" is >= %d;"
-                            " please use __system_property_read_callback"
-                            " to read this property. (the name is truncated to \"%s\")",
-                            name_to_report, PROP_NAME_MAX - 1, name);
-    }
+    strlcpy(name, name_to_report, PROP_NAME_MAX);
   }
   if (is_read_only(pi_to_read->name) && pi_to_read->is_long()) {
     const char* name_to_report = pi->name;
