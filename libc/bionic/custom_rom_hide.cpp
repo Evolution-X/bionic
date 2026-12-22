@@ -371,10 +371,25 @@ static bool is_exempt_process() {
     return result;
 }
 
+// Property reads reach this from every ATRACE_* macro, so getuid() must not be paid each
+// time. The answer is only cached once it cannot change for this pid any more: an app uid
+// has no way back, and AID_SYSTEM processes never switch to an app uid. Root and the
+// zygotes do switch after fork, so they keep asking.
 static bool is_app_process() {
-    if ((getuid() % AID_USER_OFFSET) < AID_APP_START) return false;
-    if (is_exempt_process()) return false;
-    return true;
+    static _Atomic(pid_t) app_pid = -1;
+    static _Atomic(pid_t) system_pid = -1;
+
+    pid_t cur = getpid();
+    if (atomic_load_explicit(&system_pid, memory_order_relaxed) == cur) return false;
+    if (atomic_load_explicit(&app_pid, memory_order_relaxed) != cur) {
+        uid_t uid = getuid();
+        if ((uid % AID_USER_OFFSET) < AID_APP_START) {
+            if (uid == AID_SYSTEM) atomic_store_explicit(&system_pid, cur, memory_order_relaxed);
+            return false;
+        }
+        atomic_store_explicit(&app_pid, cur, memory_order_relaxed);
+    }
+    return !is_exempt_process();
 }
 
 // Dynamic prop overrides are only meant for DroidGuard, mirroring PIFork's scope.
@@ -1201,7 +1216,7 @@ int custom_rom_hide_filter_vintf(const char* path) {
 #endif
 }
 
-static const char* const kSpoofedEmptyProps[] = {
+static constexpr const char* kSpoofedEmptyProps[] = {
     "ro.evolution.version", "ro.evolution.build.version", "ro.evolution.display.version",
     "ro.evolution.spoof.pif", "ro.evolution.spoof.trickystore",
     "ro.lineage.version", "ro.lineage.build.version", "ro.cm.build.version",
@@ -1210,7 +1225,7 @@ static const char* const kSpoofedEmptyProps[] = {
 };
 
 struct PropOverride { const char* name; const char* value; };
-static const PropOverride kSpoofedValueProps[] = {
+static constexpr PropOverride kSpoofedValueProps[] = {
     {"ro.debuggable", "0"},
     {"ro.build.type", "user"},
     {"ro.build.tags", "release-keys"},
@@ -1305,7 +1320,7 @@ static const DynamicSuffixOverride kDynamicSuffixProps[] = {
 // and USB state are read by init, system_server and Settings, none of which are
 // app processes, so they keep the real values. Only the property callback path
 // applies these, like the dynamic tables above.
-static const PropOverride kDroidGuardValueProps[] = {
+static constexpr PropOverride kDroidGuardValueProps[] = {
     {"init.svc.adbd", "stopped"},
     {"sys.usb.state", "mtp"},
     {nullptr, nullptr}
@@ -1389,6 +1404,40 @@ static const char* find_custom_prop_override(const char* name, char* buffer, boo
         return buffer;
     }
     return nullptr;
+}
+
+// Every name the fixed tables and the hidden staging props can match starts with one of
+// these. Anything else can only be rewritten by the PIF config, inside DroidGuard.
+static constexpr const char* kRewrittenPropPrefixes[] = {
+    "ro.", "init.svc", "service.adb.", "vendor.boot.", "sys.usb.", PIF_STAGING_PROP_PREFIX,
+};
+
+static constexpr bool has_rewritten_prefix(const char* name) {
+    for (const char* prefix : kRewrittenPropPrefixes) {
+        const char* n = name;
+        while (*prefix && *n == *prefix) { ++n; ++prefix; }
+        if (!*prefix) return true;
+    }
+    return false;
+}
+
+static constexpr bool all_names_have_rewritten_prefix() {
+    for (const char* name : kSpoofedEmptyProps) {
+        if (name && !has_rewritten_prefix(name)) return false;
+    }
+    for (const PropOverride& o : kSpoofedValueProps) {
+        if (o.name && !has_rewritten_prefix(o.name)) return false;
+    }
+    for (const PropOverride& o : kDroidGuardValueProps) {
+        if (o.name && !has_rewritten_prefix(o.name)) return false;
+    }
+    return true;
+}
+static_assert(all_names_have_rewritten_prefix(), "add the prefix to kRewrittenPropPrefixes");
+
+bool custom_rom_hide_may_rewrite_prop(const char* name) {
+    if (!is_app_process()) return false;
+    return has_rewritten_prefix(name) || is_droidguard_process();
 }
 
 bool custom_rom_hide_should_spoof_prop(const char* name, char* value) {
