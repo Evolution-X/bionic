@@ -48,6 +48,8 @@ int custom_rom_hide_filter_vintf(const char* path);
 int custom_rom_hide_filter_proc(const char* path);
 int custom_rom_hide_filter_sepolicy(const char* path);
 
+// Cheap check for hot paths: false means none of the property functions below would act.
+bool custom_rom_hide_may_rewrite_prop(const char* name);
 bool custom_rom_hide_should_spoof_prop(const char* name, char* value);
 bool custom_rom_hide_should_hide_prop(const char* name);
 // buffer must hold PROP_VALUE_MAX bytes; a dynamic result remains valid while buffer lives.
