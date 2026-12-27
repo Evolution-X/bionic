@@ -852,6 +852,11 @@ static bool line_has_blocked_segment(const char* line) {
     if (is_rom_framework_artifact(path)) return true;
     if (is_rom_overlay(path)) return true;
 
+    // Resource-cache idmaps use '@' separators and camel-cased names
+    // (e.g. vendor@overlay@LineageResXiaomi.apk@idmap).
+    if (strstr(path, "/data/resource-cache/") != nullptr &&
+        name_has_rom_keyword(path)) return true;
+
     for (const PrefixEntry* kw = kProcFilterKeywords; kw->str; ++kw) {
         const char* p = path;
         while ((p = strstr(p, kw->str)) != nullptr) {
@@ -1233,6 +1238,7 @@ int custom_rom_hide_filter_vintf(const char* path) {
 static constexpr const char* kSpoofedEmptyProps[] = {
     "ro.evolution.version", "ro.evolution.build.version", "ro.evolution.display.version",
     "ro.evolution.spoof.pif", "ro.evolution.spoof.trickystore",
+    "ro.evolution.device", "persist.sys.evox.spoof.migrated",
     "ro.lineage.version", "ro.lineage.build.version", "ro.cm.build.version",
     "ro.modversion", "init.svc_debug_pid.adb_root",
     "init.svc.adb_root", "service.adb.root", nullptr
@@ -1423,7 +1429,8 @@ static const char* find_custom_prop_override(const char* name, char* buffer, boo
 // Every name the fixed tables and the hidden staging props can match starts with one of
 // these. Anything else can only be rewritten by the PIF config, inside DroidGuard.
 static constexpr const char* kRewrittenPropPrefixes[] = {
-    "ro.", "init.svc", "service.adb.", "vendor.boot.", "sys.usb.", PIF_STAGING_PROP_PREFIX,
+    "ro.", "init.svc", "service.adb.", "vendor.boot.", "sys.usb.", "persist.sys.evox.",
+    PIF_STAGING_PROP_PREFIX,
 };
 
 static constexpr bool has_rewritten_prefix(const char* name) {
